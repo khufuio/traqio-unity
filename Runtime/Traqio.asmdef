@@ -1,0 +1,9 @@
+{
+  "name": "Traqio",
+  "rootNamespace": "Traqio",
+  "references": [],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": true
+}

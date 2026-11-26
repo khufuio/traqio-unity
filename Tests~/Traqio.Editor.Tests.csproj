@@ -1,0 +1,21 @@
+<!-- Unit tests for the Editor's Gradle patch and the ad revenue rules, on plain dotnet: Unity has no CI here
+     (compiling against UnityEngine needs a licence). `Tests~` is a folder Unity
+     ignores, so none of this ships into a game. Run: dotnet run in this folder. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Editor/TraqioGradlePatch.cs" />
+    <!-- Ad revenue rules + the reflective MAX / GoogleMobileAds readers: plain C#. -->
+    <Compile Include="../Runtime/TraqioAdRevenue.cs" />
+    <!-- Product analytics (HQ cmwux580): the rules, the queue and the wire, plain C#. -->
+    <Compile Include="../Runtime/TraqioAnalytics.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,151 @@
+# Traqio Unity SDK — `app.traqio.sdk`
+
+The [Traqio](https://traqio.app) SDK for Unity games (namespace `Traqio`, class
+`TraqioSdk`). On Android it reads the **Google Play Install Referrer** through
+`AndroidJavaProxy` for deterministic attribution; on iOS a native plugin registers
+installs with **SKAdNetwork**. Events are queued in `PlayerPrefs` and flushed by a
+coroutine; deep links arrive through `Application.deepLinkActivated`. No advertising id.
+
+## Install
+
+Add the package to `Packages/manifest.json`:
+
+```json
+"dependencies": {
+  "app.traqio.sdk": "0.1.0"
+}
+```
+
+On Android there is nothing else to declare: when Unity generates the Gradle project,
+the package's Editor script (`Editor/TraqioAndroidBuild.cs`) adds Google's Install
+Referrer library (`com.android.installreferrer:installreferrer:2.2`), the Play Store
+`<queries>` entry Android 11+ requires, and a keep rule for minified builds. A custom
+template that already declares them is left as it is.
+
+## Initialize
+
+```csharp
+using Traqio;
+using UnityEngine;
+
+public class Bootstrap : MonoBehaviour
+{
+    void Awake() => TraqioSdk.Init("YOUR_SDK_KEY", "https://api.traqio.app");
+}
+```
+
+## SKAdNetwork endpoint (iOS)
+
+Nothing to do: on an iOS build the package adds
+`NSAdvertisingAttributionReportEndpoint = https://api.traqio.app` to the generated Xcode
+project's `Info.plist` (`Editor/TraqioIosBuild.cs`), unless the project already sets one.
+Origin only: Apple POSTs each postback to
+`https://api.traqio.app/.well-known/skadnetwork/report-attribution/` itself. Without this
+key iOS never sends Traqio a copy, and SKAdNetwork measures nothing.
+
+## Track events
+
+```csharp
+TraqioSdk.SetUserId(player.Id);            // the same id you give RevenueCat (app_user_id)
+TraqioSdk.Track("purchase", 4.99f, "EUR");
+```
+
+## Product analytics
+
+```csharp
+TraqioSdk.Screen("Shop");
+TraqioSdk.Capture("level_completed", new Dictionary<string, object> { ["level"] = 3 });
+TraqioSdk.Identify(player.Id, new Dictionary<string, object> { ["tier"] = "vip" });
+TraqioSdk.Register(new Dictionary<string, object> { ["ab_arm"] = "b" });
+```
+
+`Capture` is not a conversion: it goes to `/ingest/analytics`, is never billed and never reaches an
+ad network (a purchase stays `Track`). `Identify` sets the user id and the user's properties
+(`traits` overwrite, `traitsOnce` are written once; text, numbers or booleans, 50 keys at most —
+never an email or a name). `Register` adds super-properties to every later event (kept across
+launches; the event's own property wins), `Unregister(key)` removes one.
+
+Batched (50 per request), kept in `PlayerPrefs` while offline, retried with back-off; 400/413/422 drop the
+batch. Never throws; ignored before `Init`, like `Track`. Event names starting with `$` are reserved;
+properties must be JSON under 4 KB, else dropped (the event is kept). The same screen twice in a row
+counts once; a session ends after 30 idle minutes.
+
+## Groups (B2B accounts)
+
+If your game or app is sold to teams (a studio, a school, a company), tell Traqio which account the
+player belongs to, right after sign-in. Every analytics event that follows counts for that account
+too, so the console's Analytics can count **accounts** — funnels, retention and unique accounts —
+and list them with their properties.
+
+```csharp
+// After sign-in: the type is lowercase, the key is your own account id.
+TraqioSdk.Group("company", account.Id, new Dictionary<string, object> { ["plan"] = "pro", ["seats"] = 12 });
+
+TraqioSdk.GetGroups();   // { ["company"] = "acc_42" }
+TraqioSdk.ResetGroups(); // on sign-out: later events count for no account
+```
+
+Types are lowercase (`company`, `workspace`, `team`; letters, digits, `_`, 30 chars max), at most 5 at
+once; the key is 1–256 characters. An invalid call is ignored, never thrown. Kept in `PlayerPrefs`
+across launches; calling `Group` at every launch with the same key and no traits sends nothing new.
+Traits follow `Identify`'s rules — and never put an email or a person's name in them.
+
+## Alias, sign-out, experiments
+
+```csharp
+TraqioSdk.Identify("u_123");
+TraqioSdk.Alias("guest_8f2c");  // the guest id before sign-up IS u_123: its history is merged
+TraqioSdk.Reset();              // on sign-out: user id, super-properties, groups and session forgotten
+TraqioSdk.Exposure("paywall_copy", "b", new Dictionary<string, object> { ["surface"] = "onboarding" });
+```
+
+`Alias` needs a current user id (`SetUserId` / `Identify`) and a different previous id (1–256
+characters); from the app, only what this device sent under the previous id is merged. `Reset` keeps
+the device id (the install's attribution identity), the consent and the queued conversions; events
+already queued keep the player they were captured under. `Exposure` sends `$exposure` with the
+`experiment` and `variant` (1–200 characters each) over your props — call it where the player first
+sees the variant. Like `Capture`, `Alias` and `Exposure` are ignored before `Init`; `Reset` is not.
+
+## Ad revenue (AdMob, AppLovin MAX)
+
+```csharp
+TraqioSdk.Init("SDK_KEY", "https://api.traqio.app",
+    adRevenue: new TraqioAdRevenue(adMob: true, appLovinMax: true));
+
+TraqioSdk.WatchAdMob(interstitialAd); // GoogleMobileAds: one line per ad
+```
+
+- **AppLovin MAX**: **automatic**. Traqio subscribes to `MaxSdkCallbacks.{Banner, MRec, Interstitial, Rewarded, AppOpen}.OnAdRevenuePaidEvent` at `Init`, beside your own handlers.
+- **GoogleMobileAds**: **one line per ad** (`OnAdPaid` exists per ad only). Callbacks off the main thread are fine: impressions are persisted by the SDK's runner.
+- Neither plugin is referenced by the asmdef: both are found by type name, so a game without them builds unchanged.
+- **Turn the option on, then call nothing by hand for that network.** Once Traqio captures it, the manual calls for it (`TrackAdRevenue` for AdMob — `WatchAdMob` is then the AdMob path, and watching an ad twice still reports it once; `TrackMaxAdRevenue` for MAX) are ignored with one warning in the log, so an impression can never be counted twice.
+- Manual, with the option off: `TraqioSdk.TrackAdRevenue(value.Value, value.CurrencyCode, …)` / `TraqioSdk.TrackMaxAdRevenue(info.Revenue, …)`. `testAds: true` while on test ad units.
+
+Details, the manual fallback and the automation level of every platform: https://traqio.app/docs/integrations/admob
+
+## Debug builds
+
+The **Editor** and **Development Builds** are flagged as debug traffic
+(`Debug.isDebugBuild`); a regular release player is not. Override the detection with
+`debug:`, and read the result with `TraqioSdk.IsDebug`:
+
+```csharp
+TraqioSdk.Init("YOUR_SDK_KEY", "https://api.traqio.app", debug: false);
+```
+
+Debug traffic shows in the console's **Debug** view, but it is never counted,
+attributed, forwarded to ad networks or billed. The install is remembered per mode,
+so a release build installed over a development one still reports its own install.
+
+## Requirements
+
+- Unity 2021.3+. Attribution is only observable on device builds installed from a store.
+- Not in this SDK yet: iOS conversion values and Apple Ads attribution.
+
+## Documentation
+
+**https://traqio.app/docs/sdks/unity**
+
+## License
+
+MIT

@@ -1,0 +1,9 @@
+{
+  "name": "Traqio.Editor",
+  "rootNamespace": "Traqio.Editor",
+  "references": [],
+  "includePlatforms": ["Editor"],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "autoReferenced": false
+}
