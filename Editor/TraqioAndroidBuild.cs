@@ -25,6 +25,7 @@ namespace Traqio.Editor
         {
             Patch(Path.Combine(path, "build.gradle"), TraqioGradlePatch.AddReferrerDependency, true);
             Patch(Path.Combine(path, "src", "main", "AndroidManifest.xml"), TraqioGradlePatch.AddPlayStoreQueries, true);
+            Patch(Path.Combine(path, "src", "main", "AndroidManifest.xml"), TraqioGradlePatch.AddMetaQueries, true);
             // Only read when minification is on; older layouts may not have it.
             Patch(Path.Combine(path, "proguard-unity.txt"), TraqioGradlePatch.AddKeepRule, false);
         }

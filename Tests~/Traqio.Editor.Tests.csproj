@@ -16,6 +16,8 @@
     <Compile Include="../Runtime/TraqioAdRevenue.cs" />
     <!-- Product analytics (HQ cmwux580): the rules, the queue and the wire, plain C#. -->
     <Compile Include="../Runtime/TraqioAnalytics.cs" />
+    <!-- Meta Install Referrer (todo cmwy39da): app id + wire fragment, plain C# (the JNI reader is UNITY_ANDROID-only). -->
+    <Compile Include="../Runtime/TraqioMetaReferrer.cs" />
   </ItemGroup>
 
 </Project>

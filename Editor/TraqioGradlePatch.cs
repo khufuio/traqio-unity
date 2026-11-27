@@ -49,6 +49,30 @@ namespace Traqio.Editor
             return manifest.Insert(end, queries);
         }
 
+        /// <summary>The Meta apps whose Install Referrer content providers the SDK queries.</summary>
+        internal static readonly string[] MetaPackages = { "com.facebook.katana", "com.instagram.android", "com.facebook.lite" };
+
+        /// <summary>
+        /// unityLibrary/src/main/AndroidManifest.xml: the Facebook, Instagram and Facebook
+        /// Lite apps in &lt;queries&gt;, as https://developers.facebook.com/docs/app-ads/meta-install-referrer
+        /// asks — without them Android 11+ hides the apps, their Install Referrer providers
+        /// resolve to nothing, and Meta's view-through installs read organic. Only the
+        /// packages not already declared are added.
+        /// </summary>
+        public static string AddMetaQueries(string manifest)
+        {
+            var missing = new System.Collections.Generic.List<string>();
+            foreach (var pkg in MetaPackages)
+                if (!manifest.Contains("\"" + pkg + "\"")) missing.Add(pkg);
+            if (missing.Count == 0) return manifest;
+            var end = manifest.LastIndexOf("</manifest>", System.StringComparison.Ordinal);
+            if (end < 0) return manifest;
+            var queries = "  <!-- added by the Traqio SDK: Meta's Install Referrer providers -->\n  <queries>\n";
+            foreach (var pkg in missing) queries += "    <package android:name=\"" + pkg + "\" />\n";
+            queries += "  </queries>\n";
+            return manifest.Insert(end, queries);
+        }
+
         /// <summary>
         /// unityLibrary/proguard-unity.txt: the SDK reaches the library through JNI by
         /// class name only (AndroidJavaClass / AndroidJavaProxy), which R8 cannot see —

@@ -70,6 +70,26 @@ Check("queries name the Play Store and the referrer service",
 Check("queries patch is idempotent", TraqioGradlePatch.AddPlayStoreQueries(manifest) == manifest);
 Check("a manifest without a closing tag is left alone", TraqioGradlePatch.AddPlayStoreQueries("<manifest>") == "<manifest>");
 
+// ── Meta Install Referrer (todo cmwy39da) ──
+var meta = TraqioGradlePatch.AddMetaQueries(manifest);
+Check("Meta queries name Facebook, Instagram and Facebook Lite",
+    meta.Contains("<package android:name=\"com.facebook.katana\" />") && meta.Contains("<package android:name=\"com.instagram.android\" />")
+    && meta.Contains("<package android:name=\"com.facebook.lite\" />") && meta.TrimEnd().EndsWith("</manifest>"));
+Check("Meta queries patch is idempotent", TraqioGradlePatch.AddMetaQueries(meta) == meta);
+var oneByHand = TraqioGradlePatch.AddMetaQueries(Manifest.Replace("</manifest>", "<queries><package android:name=\"com.facebook.katana\" /></queries></manifest>"));
+Check("a Meta package the host declared is not added twice",
+    Count(oneByHand, "com.facebook.katana") == 1 && oneByHand.Contains("com.instagram.android"));
+Check("Meta app id: digits kept, fb prefix stripped, junk refused",
+    Traqio.TraqioMetaReferrerRules.NormalizeAppId(" 1234567890 ") == "1234567890" && Traqio.TraqioMetaReferrerRules.NormalizeAppId("fb1234") == "1234"
+    && Traqio.TraqioMetaReferrerRules.NormalizeAppId("@string/facebook_app_id") == null && Traqio.TraqioMetaReferrerRules.NormalizeAppId(null) == null);
+Check("Meta provider URI is content://<authority>/<app id>",
+    Traqio.TraqioMetaReferrerRules.ProviderUri(Traqio.TraqioMetaReferrerRules.Authorities[1], "42") == "content://com.instagram.contentprovider.InstallReferrerProvider/42"
+    && string.Join(",", Traqio.TraqioMetaReferrerRules.ProviderNames) == "facebook,instagram,facebook_lite");
+Check("no Meta answer → no field", Traqio.TraqioMetaReferrerRules.InstallField(new Traqio.TraqioMetaReferrerEntry[0]) == "");
+Check("Meta answers → the install's metaInstallReferrers array, referrer escaped",
+    Traqio.TraqioMetaReferrerRules.InstallField(new[] { new Traqio.TraqioMetaReferrerEntry("facebook", "{\"a\":1}", 0, 1764150000) })
+    == ",\"metaInstallReferrers\":[{\"provider\":\"facebook\",\"installReferrer\":\"{\\\"a\\\":1}\",\"isCt\":0,\"actualTimestamp\":1764150000}]");
+
 var keep = TraqioGradlePatch.AddKeepRule("-keep class com.unity3d.** { *; }");
 Check("keep rule is appended on its own line", keep.Contains("{ *; }\n# added by the Traqio SDK\n-keep class com.android.installreferrer.** { *; }\n"));
 Check("keep rule is idempotent", TraqioGradlePatch.AddKeepRule(keep) == keep);

@@ -53,7 +53,7 @@ namespace Traqio
     ///   TraqioSdk.OnDeepLink(link => { if (link.DeepLink != null) Route(link.DeepLink); });
     public static class TraqioSdk
     {
-        private const string SdkVersion = "0.1.0";
+        private const string SdkVersion = "0.2.0";
         private const string InstallSentKey = "traq_install_sent";
         private const string QueueKey = "traq_queue";
         private const string DeviceIdKey = "traq_device_id";
@@ -85,6 +85,7 @@ namespace Traqio
         private static string _sdkKey = "";
         private static string _endpoint = "";
         private static string _userId;
+        private static string _metaAppId;
         private static string _context = "{}";
         private static bool _started;
         private static float _flushWait = BaseFlushWait;
@@ -114,6 +115,9 @@ namespace Traqio
 #if UNITY_ANDROID && !UNITY_EDITOR
         private static volatile string _referrer;
         private static volatile bool _referrerReady;
+        // Meta's Install Referrer (TraqioMetaReferrer.cs), read on a worker thread.
+        private static volatile string _metaField = "";
+        private static volatile bool _metaReady;
 #endif
 
         /// <param name="deepLinking">Deep linking (docs/DEEP_LINKING.md). On the first
@@ -129,8 +133,11 @@ namespace Traqio
         /// their revenue is logged by the API but never counted.</param>
         /// <param name="adRevenue">Ad revenue capture (HQ cmwfo9pd) — see
         /// <see cref="TraqioAdRevenue"/>. MAX: automatic. AdMob: one line per ad.</param>
+        /// <param name="metaAppId">Android: your Facebook app id, to read Meta's Install
+        /// Referrer (Facebook / Instagram app clicks AND views — see TraqioMetaReferrer.cs).
+        /// Null = read from the manifest's <c>com.facebook.sdk.ApplicationId</c>; neither = skipped.</param>
         public static void Init(string sdkKey, string endpoint, string userId = null, bool deepLinking = true, bool? consent = null, bool? debug = null,
-            bool testAds = false, TraqioAdRevenue adRevenue = null)
+            bool testAds = false, TraqioAdRevenue adRevenue = null, string metaAppId = null)
         {
             if (_started) return;
             _started = true;
@@ -151,6 +158,7 @@ namespace Traqio
             _sdkKey = sdkKey;
             _endpoint = endpoint.TrimEnd('/');
             _userId = userId;
+            _metaAppId = metaAppId;
             _deepLinking = deepLinking;
             // isDebugBuild is true in the Editor and in a "Development Build" player.
             _debug = debug ?? (Debug.isDebugBuild || Application.isEditor);
@@ -620,15 +628,17 @@ namespace Traqio
                 var freshInstall = PlayerPrefs.GetInt(InstallKey, 0) == 0;
                 string referrer = null;
                 var referrerRead = false;
+                var metaField = "";
                 if (freshInstall)
                 {
 #if UNITY_ANDROID && !UNITY_EDITOR
                     yield return ReadReferrer(r => referrer = r);
                     referrerRead = true;
+                    yield return ReadMetaReferrers(f => metaField = f);
 #elif UNITY_IOS && !UNITY_EDITOR
                     traq_registerSkan();
 #endif
-                    yield return SendInstall(referrer);
+                    yield return SendInstall(referrer, metaField);
                 }
 
                 if (_deepLinking)
@@ -689,13 +699,15 @@ namespace Traqio
                 }
             }
 
-            private IEnumerator SendInstall(string referrer)
+            /// <param name="metaField">The `,"metaInstallReferrers":[…]` fragment, or "".</param>
+            private IEnumerator SendInstall(string referrer, string metaField)
             {
                 var sb = new StringBuilder();
                 sb.Append("{\"sdkKey\":\"").Append(Esc(_sdkKey)).Append('"').Append(ConsentField())
                   .Append(",\"install\":{\"platform\":\"")
                   .Append(PlatformName()).Append("\",\"context\":").Append(_context);
                 if (referrer != null) sb.Append(",\"installReferrer\":\"").Append(Esc(referrer)).Append('"');
+                sb.Append(metaField ?? "");
                 if (_userId != null) sb.Append(",\"appUserId\":\"").Append(Esc(_userId)).Append('"');
                 sb.Append("}}");
                 var ok = false;
@@ -912,6 +924,25 @@ namespace Traqio
                 float t = 0f;
                 while (!_referrerReady && t < 5f) { t += Time.deltaTime; yield return null; }
                 done(_referrer);
+            }
+
+            /// Meta's own Install Referrer, once on first launch as Meta asks
+            /// (https://developers.facebook.com/docs/app-ads/meta-install-referrer).
+            /// Three content-provider queries on a worker thread; waited for 3 s at most.
+            private IEnumerator ReadMetaReferrers(Action<string> done)
+            {
+                _metaReady = false;
+                _metaField = "";
+                var appId = _metaAppId;
+                new System.Threading.Thread(() =>
+                {
+                    try { _metaField = TraqioMetaReferrerRules.InstallField(TraqioMetaReferrerReader.Read(appId)); }
+                    catch { /* no Meta attribution */ }
+                    finally { _metaReady = true; }
+                }) { IsBackground = true }.Start();
+                float t = 0f;
+                while (!_metaReady && t < 3f) { t += Time.deltaTime; yield return null; }
+                done(_metaReady ? _metaField : "");
             }
 #endif
 

@@ -123,6 +123,27 @@ TraqioSdk.WatchAdMob(interstitialAd); // GoogleMobileAds: one line per ad
 
 Details, the manual fallback and the automation level of every platform: https://traqio.app/docs/integrations/admob
 
+## Meta Install Referrer (Android)
+
+On the first launch the SDK also reads Meta's own Install Referrer — the content
+providers of the Facebook, Instagram and Facebook Lite apps — so installs from a Meta
+ad the user **viewed**, or clicked in an earlier session, are attributed, not only
+Play-referrer clicks. Source: [Meta Install Referrer](https://developers.facebook.com/docs/app-ads/meta-install-referrer)
+(Facebook v428+, Instagram v296+, Facebook Lite v411+ on the device).
+
+```csharp
+TraqioSdk.Init("SDK_KEY", "https://api.traqio.app", userId, metaAppId: "1234567890");
+```
+
+- `metaAppId` is your Facebook app id. Omit it if your app already declares
+  `com.facebook.sdk.ApplicationId` in its manifest (the Facebook SDK's key): it is read from there.
+- Nothing to declare: the Android build step adds the `<queries>` entries for `com.facebook.katana`, `com.instagram.android` and `com.facebook.lite` to the generated manifest.
+- The payload stays encrypted on the device. Paste your **Install Referrer Decryption Key**
+  (Meta App Dashboard → Settings → Basic → Android) in Traqio → Integrations → Meta install referrer:
+  the same key opens the Play referrer and this one.
+- A view is credited only if the app has a view-through window set in Traqio; reports split
+  clicks (`deterministic`) from views (`view_through`).
+
 ## Debug builds
 
 The **Editor** and **Development Builds** are flagged as debug traffic
