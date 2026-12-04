@@ -47,8 +47,14 @@ key iOS never sends Traqio a copy, and SKAdNetwork measures nothing.
 
 ```csharp
 TraqioSdk.SetUserId(player.Id);            // the same id you give RevenueCat (app_user_id)
-TraqioSdk.Track("purchase", 4.99f, "EUR");
+TraqioSdk.Track("purchase", 4.99f, "EUR", transactionId: product.transactionID); // Unity IAP
 ```
+
+Pass the store's **transaction id** with a purchase (Unity IAP's `product.transactionID`): the server then keys the
+event on the same id RevenueCat / App Store Server Notifications / Play RTDN produce
+for that transaction, so a purchase they also report is counted **once**. Without it,
+such a purchase is counted twice (console warning `revenue_sdk_unkeyed`). `store`
+defaults to `app_store` on iOS, `play_store` on Android; also `mac_app_store`, `amazon`, `stripe`.
 
 ## Product analytics
 

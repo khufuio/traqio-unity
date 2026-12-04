@@ -53,7 +53,7 @@ namespace Traqio
     ///   TraqioSdk.OnDeepLink(link => { if (link.DeepLink != null) Route(link.DeepLink); });
     public static class TraqioSdk
     {
-        private const string SdkVersion = "0.2.0";
+        private const string SdkVersion = "0.3.0";
         private const string InstallSentKey = "traq_install_sent";
         private const string QueueKey = "traq_queue";
         private const string DeviceIdKey = "traq_device_id";
@@ -476,13 +476,28 @@ namespace Traqio
             catch (Exception e) { Debug.LogWarning("[traqio] exposure failed: " + e.Message); }
         }
 
-        public static void Track(string name, float? value = null, string currency = null)
+        /// <summary>A conversion event — a purchase, a sign-up — attributed to the install's
+        /// source and forwarded to the ad networks. <paramref name="value"/> is revenue DECLARED by the app.
+        /// <paramref name="transactionId"/> is the STORE's id for this purchase — Unity IAP's
+        /// <c>product.transactionID</c> (StoreKit's transaction id on iOS, Play's order id GPA.… on
+        /// Android). With it, the server keys the event on the same id RevenueCat / App Store
+        /// Server Notifications / Play RTDN produce for that transaction, so a purchase they
+        /// also report is counted once; without it, twice. <paramref name="store"/> defaults to
+        /// <c>app_store</c> on iOS, <c>play_store</c> on Android (<c>mac_app_store</c>, <c>amazon</c>, <c>stripe</c>).
+        /// <code>TraqioSdk.Track("purchase", 4.99f, "EUR", transactionId: product.transactionID);</code></summary>
+        public static void Track(string name, float? value = null, string currency = null, string transactionId = null, string store = null)
         {
             if (!_started) return;
             var sb = new StringBuilder();
             sb.Append("{\"name\":\"").Append(Esc(name)).Append("\",\"eventId\":\"").Append(Guid.NewGuid().ToString()).Append('"');
             if (value.HasValue) sb.Append(",\"value\":").Append(value.Value.ToString(CultureInfo.InvariantCulture));
             if (currency != null) sb.Append(",\"currency\":\"").Append(Esc(currency)).Append('"');
+#if UNITY_IOS
+            sb.Append(TraqioRevenueKey.JsonFields(transactionId, store, "ios"));
+#else
+            // Same platform the install is filed under (PlatformName): Android outside iOS builds.
+            sb.Append(TraqioRevenueKey.JsonFields(transactionId, store, "android"));
+#endif
             sb.Append('}');
             Enqueue(sb.ToString());
         }

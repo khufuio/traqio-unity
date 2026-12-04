@@ -1,6 +1,6 @@
 {
   "name": "app.traqio.sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "Traqio SDK",
   "description": "Traqio — mobile attribution + ROAS for Meta & TikTok (Unity).",
   "unity": "2021.3",

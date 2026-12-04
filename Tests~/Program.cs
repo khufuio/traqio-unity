@@ -144,6 +144,15 @@ Check("the other network stays manual", gate.AllowsManual(Traqio.TraqioAdRevenue
 Check("one warning, saying what was ignored",
     warnings.Count == 1 && warnings[0].Contains("adRevenue.applovinMax is on: manual TrackMaxAdRevenue() ignored"));
 
+// ── store transaction id on Track (HQ cmuf0i3q), same rule as @traqio/core ──
+Check("Track: no transaction id adds nothing",
+    Traqio.TraqioRevenueKey.JsonFields(null, null, "ios") == "" && Traqio.TraqioRevenueKey.JsonFields("  ", "app_store", "android") == "");
+Check("Track: the store defaults to the platform's own",
+    Traqio.TraqioRevenueKey.JsonFields(" 2000000123 ", null, "ios") == ",\"transactionId\":\"2000000123\",\"store\":\"app_store\""
+    && Traqio.TraqioRevenueKey.JsonFields("GPA.1", " ", "android") == ",\"transactionId\":\"GPA.1\",\"store\":\"play_store\"");
+Check("Track: an explicit store wins, and the id is escaped",
+    Traqio.TraqioRevenueKey.JsonFields("a\"1", "amazon", "android") == ",\"transactionId\":\"a\\\"1\",\"store\":\"amazon\"");
+
 AnalyticsTests.Run(Check);
 
 Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");

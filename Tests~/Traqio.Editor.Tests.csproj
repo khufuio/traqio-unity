@@ -18,6 +18,8 @@
     <Compile Include="../Runtime/TraqioAnalytics.cs" />
     <!-- Meta Install Referrer (todo cmwy39da): app id + wire fragment, plain C# (the JNI reader is UNITY_ANDROID-only). -->
     <Compile Include="../Runtime/TraqioMetaReferrer.cs" />
+    <!-- transactionId + store on Track (HQ cmuf0i3q): the wire fragment, plain C#. -->
+    <Compile Include="../Runtime/TraqioRevenueKey.cs" />
   </ItemGroup>
 
 </Project>
