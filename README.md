@@ -150,19 +150,45 @@ TraqioSdk.Init("SDK_KEY", "https://api.traqio.app", userId, metaAppId: "12345678
 - A view is credited only if the app has a view-through window set in Traqio; reports split
   clicks (`deterministic`) from views (`view_through`).
 
-## Debug builds
+## Live and Test
 
-The **Editor** and **Development Builds** are flagged as debug traffic
-(`Debug.isDebugBuild`); a regular release player is not. Override the detection with
-`debug:`, and read the result with `TraqioSdk.IsDebug`:
+The console has a **Live** mode and a **Test** mode. One SDK key serves both: each request
+says which environment the app runs in.
+
+| Environment | Console | Detected when |
+|---|---|---|
+| `production` | Live | nothing says the app is a test |
+| `sandbox` | Test | iOS: installed from TestFlight, or run by App Review. Android: Firebase Test Lab and the Play pre-launch report |
+| `debug` | Test | the Editor, a Development Build, an Android emulator, the iOS simulator |
+
+Test data is never counted in Live reports, attributed, forwarded to ad networks or billed.
+The install is remembered per mode, so a Live app installed over a Test one on the same
+device still reports its own install.
+
+Not detected:
+
+- **Play internal, closed and open tracks.** No Android API names the track an app was
+  installed from: these installs report `production`. Pass `environment: "sandbox"` in a
+  build you only give to testers.
+- **TestFlight or App Review.** Apple gives the same answer for both, `sandbox`.
+- On iOS this SDK reads the App Store receipt's file name only: StoreKit's `AppTransaction`
+  is a Swift API that Unity cannot call.
 
 ```csharp
-TraqioSdk.Init("YOUR_SDK_KEY", "https://api.traqio.app", debug: false);
+TraqioSdk.Init("YOUR_SDK_KEY", "https://api.traqio.app", environment: "sandbox"); // overrides the detection
+string mode = TraqioSdk.Environment; // "production", "sandbox" or "debug"
 ```
 
-Debug traffic shows in the console's **Debug** view, but it is never counted,
-attributed, forwarded to ad networks or billed. The install is remembered per mode,
-so a release build installed over a development one still reports its own install.
+`debug: true` is short for `environment: "debug"`, `debug: false` for
+`environment: "production"`; `environment` wins when both are set. `TraqioSdk.IsDebug` is
+true in Test mode.
+
+When the store says one purchase is a test, mark that event: it goes to Test and never
+counts as revenue, whatever the app runs as.
+
+```csharp
+TraqioSdk.Track("purchase", 4.99f, "EUR", transactionId: product.transactionID, sandbox: true);
+```
 
 ## Requirements
 

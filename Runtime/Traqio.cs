@@ -53,7 +53,7 @@ namespace Traqio
     ///   TraqioSdk.OnDeepLink(link => { if (link.DeepLink != null) Route(link.DeepLink); });
     public static class TraqioSdk
     {
-        private const string SdkVersion = "0.3.0";
+        private const string SdkVersion = "0.4.0";
         private const string InstallSentKey = "traq_install_sent";
         private const string QueueKey = "traq_queue";
         private const string DeviceIdKey = "traq_device_id";
@@ -91,7 +91,7 @@ namespace Traqio
         private static float _flushWait = BaseFlushWait;
         private static Runner _runner;
         private static bool _deepLinking = true;
-        private static bool _debug;
+        private static TraqioDetectedEnvironment _detected = TraqioDetectedEnvironment.Production;
         private static bool _testAds;
         // Once adRevenue captures a network, its manual calls are ignored (HQ cmwfq3ij).
         private static readonly TraqioAdRevenueGate AdGate = new TraqioAdRevenueGate(m => Debug.LogWarning(m));
@@ -110,6 +110,9 @@ namespace Traqio
 #if UNITY_IOS && !UNITY_EDITOR
         [DllImport("__Internal")] private static extern void traq_registerSkan();
         [DllImport("__Internal")] private static extern void traq_updateConversionValue(int value);
+        [DllImport("__Internal")] private static extern int traq_isSimulator();
+        [DllImport("__Internal")] private static extern string traq_receiptName();
+        [DllImport("__Internal")] private static extern string traq_bundleVersion();
 #endif
 
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -126,9 +129,8 @@ namespace Traqio
         /// universal / App Links that open the app. Default true.</param>
         /// <param name="consent">The user's ad-sharing consent, when your consent UI
         /// already knows it; null = not collected (nothing is sent). See SetConsent.</param>
-        /// <param name="debug">Flags this build's traffic as debug — kept out of stats,
-        /// attribution and billing. Null (default) detects it: the Editor or a
-        /// Development Build. True / false overrides the detection.</param>
+        /// <param name="debug">Shorthand for <paramref name="environment"/>: true =
+        /// <c>debug</c>, false = <c>production</c>.</param>
         /// <param name="testAds">True while the game serves AdMob / MAX TEST ad units:
         /// their revenue is logged by the API but never counted.</param>
         /// <param name="adRevenue">Ad revenue capture (HQ cmwfo9pd) — see
@@ -136,8 +138,15 @@ namespace Traqio
         /// <param name="metaAppId">Android: your Facebook app id, to read Meta's Install
         /// Referrer (Facebook / Instagram app clicks AND views — see TraqioMetaReferrer.cs).
         /// Null = read from the manifest's <c>com.facebook.sdk.ApplicationId</c>; neither = skipped.</param>
+        /// <param name="environment">Null (default) = detected: <c>debug</c> in
+        /// the Editor, a Development Build, an emulator or the simulator; <c>sandbox</c> on
+        /// TestFlight, in App Review and on Google's test robots; else <c>production</c>.
+        /// <c>production</c> is the product's Live mode; <c>sandbox</c> and <c>debug</c> are its
+        /// Test mode, never counted in Live, attributed, forwarded to ad networks or billed. A
+        /// Play internal / closed track is NOT detected — no Android API names the track — so
+        /// pass <c>sandbox</c> for a build you only give to testers.</param>
         public static void Init(string sdkKey, string endpoint, string userId = null, bool deepLinking = true, bool? consent = null, bool? debug = null,
-            bool testAds = false, TraqioAdRevenue adRevenue = null, string metaAppId = null)
+            bool testAds = false, TraqioAdRevenue adRevenue = null, string metaAppId = null, string environment = null)
         {
             if (_started) return;
             _started = true;
@@ -160,8 +169,8 @@ namespace Traqio
             _userId = userId;
             _metaAppId = metaAppId;
             _deepLinking = deepLinking;
-            // isDebugBuild is true in the Editor and in a "Development Build" player.
-            _debug = debug ?? (Debug.isDebugBuild || Application.isEditor);
+            // Synchronous, before the runner starts: the first request already carries it.
+            _detected = TraqioEnvironmentRules.Chosen(environment, debug) ?? DetectEnvironment();
             if (consent.HasValue) SetConsent(consent.Value);
             _context = BuildContext();
 
@@ -173,13 +182,72 @@ namespace Traqio
 
         public static void SetUserId(string id) => _userId = id;
 
-        /// Whether this build's traffic is flagged as debug — shown in the console's
-        /// Debug view, never counted, attributed, forwarded to ad networks or billed.
-        public static bool IsDebug => _debug;
+        /// `production`, `sandbox` or `debug` — see Init's `environment`, which settles it.
+        public static string Environment => _detected.Environment;
+
+        /// Whether this app reports to the product's Test mode: any environment but `production`.
+        public static bool IsDebug => _detected.IsDebug;
+
+        private static TraqioDetectedEnvironment DetectEnvironment()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            // Google's robots first: some of them are emulators.
+            try
+            {
+                using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+                using var resolver = activity.Call<AndroidJavaObject>("getContentResolver");
+                using var settings = new AndroidJavaClass("android.provider.Settings$System");
+                // https://firebase.google.com/docs/test-lab/android/android-studio
+                if (settings.CallStatic<string>("getString", resolver, "firebase.test.lab") == "true")
+                    return new TraqioDetectedEnvironment("sandbox", "test_lab");
+            }
+            catch { /* no answer: the next signal decides */ }
+            try
+            {
+                using var build = new AndroidJavaClass("android.os.Build");
+                if (TraqioEnvironmentRules.IsEmulator(build.GetStatic<string>("FINGERPRINT"), build.GetStatic<string>("MODEL"),
+                    build.GetStatic<string>("HARDWARE"), build.GetStatic<string>("PRODUCT")))
+                    return new TraqioDetectedEnvironment("debug", "emulator");
+            }
+            catch { /* same */ }
+#elif UNITY_IOS && !UNITY_EDITOR
+            if (traq_isSimulator() != 0) return new TraqioDetectedEnvironment("debug", "simulator");
+#endif
+            // isDebugBuild is true in the Editor and in a "Development Build" player.
+            if (Debug.isDebugBuild || Application.isEditor) return new TraqioDetectedEnvironment("debug", "debug_build");
+#if UNITY_IOS && !UNITY_EDITOR
+            return TraqioEnvironmentRules.FromReceipt(traq_receiptName());
+#else
+            return TraqioDetectedEnvironment.Production;
+#endif
+        }
+
+        /// The store's build number (versionCode / CFBundleVersion), or null.
+        private static string AppBuild()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = player.GetStatic<AndroidJavaObject>("currentActivity");
+                using var packages = activity.Call<AndroidJavaObject>("getPackageManager");
+                using var info = packages.Call<AndroidJavaObject>("getPackageInfo", activity.Call<string>("getPackageName"), 0);
+                using var version = new AndroidJavaClass("android.os.Build$VERSION");
+                var code = version.GetStatic<int>("SDK_INT") >= 28 ? info.Call<long>("getLongVersionCode") : info.Get<int>("versionCode");
+                return code.ToString(CultureInfo.InvariantCulture);
+            }
+            catch { return null; }
+#elif UNITY_IOS && !UNITY_EDITOR
+            return traq_bundleVersion();
+#else
+            return null;
+#endif
+        }
 
         // The install flag is kept per mode, so a release build installed over a
         // development build (or the reverse) still reports its own install.
-        private static string InstallKey => _debug ? InstallSentKey + "_debug" : InstallSentKey;
+        private static string InstallKey => IsDebug ? InstallSentKey + "_debug" : InstallSentKey;
 
         /// The user's consent to SHARING their data with ad networks (Meta, TikTok,
         /// outbound postbacks). "Denied" keeps first-party measurement — installs,
@@ -484,8 +552,12 @@ namespace Traqio
         /// Server Notifications / Play RTDN produce for that transaction, so a purchase they
         /// also report is counted once; without it, twice. <paramref name="store"/> defaults to
         /// <c>app_store</c> on iOS, <c>play_store</c> on Android (<c>mac_app_store</c>, <c>amazon</c>, <c>stripe</c>).
+        /// <paramref name="sandbox"/>: true when the store or RevenueCat (<c>entitlement.isSandbox</c>)
+        /// says this purchase is a test: it goes to Test mode and never counts as revenue,
+        /// whatever environment the app runs in.
         /// <code>TraqioSdk.Track("purchase", 4.99f, "EUR", transactionId: product.transactionID);</code></summary>
-        public static void Track(string name, float? value = null, string currency = null, string transactionId = null, string store = null)
+        public static void Track(string name, float? value = null, string currency = null, string transactionId = null, string store = null,
+            bool sandbox = false)
         {
             if (!_started) return;
             var sb = new StringBuilder();
@@ -498,6 +570,7 @@ namespace Traqio
             // Same platform the install is filed under (PlatformName): Android outside iOS builds.
             sb.Append(TraqioRevenueKey.JsonFields(transactionId, store, "android"));
 #endif
+            if (sandbox) sb.Append(",\"sandbox\":true");
             sb.Append('}');
             Enqueue(sb.ToString());
         }
@@ -600,6 +673,8 @@ namespace Traqio
             sb.Append(",\"deviceModel\":\"").Append(Esc(SystemInfo.deviceModel)).Append('"');
             sb.Append(",\"osVersion\":\"").Append(Esc(SystemInfo.operatingSystem)).Append('"');
             sb.Append(",\"appVersion\":\"").Append(Esc(Application.version)).Append('"');
+            var appBuild = AppBuild();
+            if (!string.IsNullOrEmpty(appBuild)) sb.Append(",\"appBuild\":\"").Append(Esc(appBuild)).Append('"');
             sb.Append(",\"locale\":\"").Append(Esc(CultureInfo.CurrentCulture.Name)).Append('"');
             sb.Append(",\"sdkVersion\":\"").Append(SdkVersion).Append("\"}");
             return sb.ToString();
@@ -836,7 +911,7 @@ namespace Traqio
             /// malformed batch from a failed one.
             private IEnumerator PostStatus(string json, Action<long> done, string path)
             {
-                if (_debug) json = json.Substring(0, json.Length - 1) + ",\"debug\":true}";
+                json = TraqioEnvironmentRules.WithFields(json, _detected);
                 using var req = new UnityWebRequest(_endpoint + path, "POST");
                 req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                 req.downloadHandler = new DownloadHandlerBuffer();
@@ -854,9 +929,7 @@ namespace Traqio
             /// Like Post, for the calls whose ANSWER matters. Null on any failure.
             private IEnumerator PostForBody(string json, Action<string> done, string path)
             {
-                // Every body is a JSON object. The flag is omitted in production, so a
-                // release body stays the same as before.
-                if (_debug) json = json.Substring(0, json.Length - 1) + ",\"debug\":true}";
+                json = TraqioEnvironmentRules.WithFields(json, _detected);
                 using var req = new UnityWebRequest(_endpoint + path, "POST");
                 req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                 req.downloadHandler = new DownloadHandlerBuffer();

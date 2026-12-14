@@ -153,6 +153,27 @@ Check("Track: the store defaults to the platform's own",
 Check("Track: an explicit store wins, and the id is escaped",
     Traqio.TraqioRevenueKey.JsonFields("a\"1", "amazon", "android") == ",\"transactionId\":\"a\\\"1\",\"store\":\"amazon\"");
 
+// ── environment (HQ cmxl5bfn), same rules as @traqio/core ──
+string Env(Traqio.TraqioDetectedEnvironment? e) => e == null ? "detect" : e.Environment + "/" + e.Signal;
+Check("environment beats debug, which beats the detection",
+    Env(Traqio.TraqioEnvironmentRules.Chosen("sandbox", false)) == "sandbox/override" && Env(Traqio.TraqioEnvironmentRules.Chosen(null, false)) == "production/override"
+    && Env(Traqio.TraqioEnvironmentRules.Chosen(null, true)) == "debug/override" && Env(Traqio.TraqioEnvironmentRules.Chosen(null, null)) == "detect");
+Check("an unknown environment is ignored",
+    Env(Traqio.TraqioEnvironmentRules.Chosen("staging", null)) == "detect" && Env(Traqio.TraqioEnvironmentRules.Chosen("staging", true)) == "debug/override");
+Check("the receipt name: TestFlight, the App Store, nothing",
+    Env(Traqio.TraqioEnvironmentRules.FromReceipt("sandboxReceipt")) == "sandbox/receipt" && Env(Traqio.TraqioEnvironmentRules.FromReceipt("receipt")) == "production/receipt"
+    && Env(Traqio.TraqioEnvironmentRules.FromReceipt(null)) == "production/none");
+Check("an emulator is recognised, a Pixel and an unreadable device are not",
+    Traqio.TraqioEnvironmentRules.IsEmulator("google/sdk_gphone64_x86_64/emu64xa:15/AE3A/1:user/dev-keys", "sdk_gphone64_x86_64", "ranchu", "sdk_gphone64_x86_64")
+    && !Traqio.TraqioEnvironmentRules.IsEmulator("google/tokay/tokay:16/BP2A/1:user/release-keys", "Pixel 9", "tokay", "tokay")
+    && !Traqio.TraqioEnvironmentRules.IsEmulator(null, null, null, null));
+Check("a production body says so, without the debug flag",
+    Traqio.TraqioEnvironmentRules.WithFields("{\"sdkKey\":\"k\"}", Traqio.TraqioDetectedEnvironment.Production)
+    == "{\"sdkKey\":\"k\",\"appEnvironment\":\"production\",\"environmentSignal\":\"none\"}");
+Check("a Test body carries the debug flag, and the ad body keeps its own environment",
+    Traqio.TraqioEnvironmentRules.WithFields("{\"environment\":\"TEST\"}", new Traqio.TraqioDetectedEnvironment("sandbox", "test_lab"))
+    == "{\"environment\":\"TEST\",\"appEnvironment\":\"sandbox\",\"environmentSignal\":\"test_lab\",\"debug\":true}");
+
 AnalyticsTests.Run(Check);
 
 Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");

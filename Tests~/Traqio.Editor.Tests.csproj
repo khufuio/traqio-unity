@@ -20,6 +20,8 @@
     <Compile Include="../Runtime/TraqioMetaReferrer.cs" />
     <!-- transactionId + store on Track (HQ cmuf0i3q): the wire fragment, plain C#. -->
     <Compile Include="../Runtime/TraqioRevenueKey.cs" />
+    <!-- The three environments (HQ cmxl5bfn): the rules and the wire fields, plain C#. -->
+    <Compile Include="../Runtime/TraqioEnvironment.cs" />
   </ItemGroup>
 
 </Project>
