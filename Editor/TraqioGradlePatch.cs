@@ -85,5 +85,18 @@ namespace Traqio.Editor
             var sep = proguard.Length == 0 || proguard.EndsWith("\n") ? "" : "\n";
             return proguard + sep + "# added by the Traqio SDK\n" + rule + "\n";
         }
+
+        /// <summary>
+        /// captureCrashes (HQ cmxs8rtu): the Unity side reaches Plugins/Android/TraqioCrashReporter.java
+        /// through JNI only, which R8 cannot see — kept, or a minified build drops it and the
+        /// capture silently does nothing.
+        /// </summary>
+        public static string AddCrashKeepRule(string proguard)
+        {
+            const string rule = "-keep class app.traqio.unity.** { *; }";
+            if (proguard.Contains(rule)) return proguard;
+            var sep = proguard.Length == 0 || proguard.EndsWith("\n") ? "" : "\n";
+            return proguard + sep + "# added by the Traqio SDK\n" + rule + "\n";
+        }
     }
 }

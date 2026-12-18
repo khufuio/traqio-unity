@@ -28,6 +28,7 @@ namespace Traqio.Editor
             Patch(Path.Combine(path, "src", "main", "AndroidManifest.xml"), TraqioGradlePatch.AddMetaQueries, true);
             // Only read when minification is on; older layouts may not have it.
             Patch(Path.Combine(path, "proguard-unity.txt"), TraqioGradlePatch.AddKeepRule, false);
+            Patch(Path.Combine(path, "proguard-unity.txt"), TraqioGradlePatch.AddCrashKeepRule, false);
         }
 
         private static void Patch(string file, Func<string, string> edit, bool required)

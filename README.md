@@ -190,6 +190,31 @@ counts as revenue, whatever the app runs as.
 TraqioSdk.Track("purchase", 4.99f, "EUR", transactionId: product.transactionID, sandbox: true);
 ```
 
+## Errors and crashes (opt-in)
+
+```csharp
+TraqioSdk.Init("YOUR_SDK_KEY", "https://api.traqio.app",
+    captureErrors: true,   // C# exceptions Unity reports
+    captureCrashes: true); // native crashes on iOS / Android, sent at the next launch
+```
+
+Both default to `false`. They send `$error` events, read in the console under Analytics › Errors.
+
+- `captureErrors` listens to `Application.logMessageReceivedThreaded` for `LogType.Exception`: an
+  unhandled exception in a `MonoBehaviour`, a coroutine or a thread, and any `Debug.LogException`.
+  A listener is added beside the others — Unity's log and your own handlers still get every exception.
+  The same error (type + stack) is sent once per launch; 20 distinct errors per launch at most.
+- `captureCrashes` installs native handlers, chained in front of those already installed (Unity's crash
+  reporting, another crash SDK, the system's — they still run): on iOS fatal signals (SIGSEGV, SIGABRT,
+  SIGBUS, SIGILL, SIGFPE, SIGTRAP) and uncaught `NSException` (`Plugins/iOS/TraqioCrash.m`); on Android
+  uncaught Java / Kotlin exceptions on any thread (`Plugins/Android/TraqioCrashReporter.java`, kept from R8
+  by the Editor script). A small report is written to disk at crash time and sent as
+  `kind: "native_crash"` at the next launch. A signal inside the engine's own native code on Android
+  (libunity, libil2cpp) is not captured. Call `Init` in your first scene's `Awake`.
+- Sent: the exception's type and the method it was thrown from
+  (`NullReferenceException at PlayerController.Update`) or the signal's name, the stack, the platform,
+  the app version and build. **Never an exception's message**, nothing about the player.
+
 ## Requirements
 
 - Unity 2021.3+. Attribution is only observable on device builds installed from a store.

@@ -175,6 +175,13 @@ Check("a Test body carries the debug flag, and the ad body keeps its own environ
     == "{\"environment\":\"TEST\",\"appEnvironment\":\"sandbox\",\"environmentSignal\":\"test_lab\",\"debug\":true}");
 
 AnalyticsTests.Run(Check);
+ErrorTests.Run(Check);
+
+// ── captureCrashes (HQ cmxs8rtu): the Java reporter is reached through JNI only ──
+var crashKeep = TraqioGradlePatch.AddCrashKeepRule(keep);
+Check("crash keep rule is appended beside the referrer one",
+    crashKeep.Contains("-keep class com.android.installreferrer.** { *; }") && crashKeep.EndsWith("# added by the Traqio SDK\n-keep class app.traqio.unity.** { *; }\n"));
+Check("crash keep rule is idempotent", TraqioGradlePatch.AddCrashKeepRule(crashKeep) == crashKeep);
 
 Console.WriteLine(failures == 0 ? "all passed" : failures + " failed");
 return failures == 0 ? 0 : 1;

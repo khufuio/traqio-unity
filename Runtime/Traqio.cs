@@ -53,7 +53,7 @@ namespace Traqio
     ///   TraqioSdk.OnDeepLink(link => { if (link.DeepLink != null) Route(link.DeepLink); });
     public static class TraqioSdk
     {
-        private const string SdkVersion = "0.4.0";
+        private const string SdkVersion = "0.5.0";
         private const string InstallSentKey = "traq_install_sent";
         private const string QueueKey = "traq_queue";
         private const string DeviceIdKey = "traq_device_id";
@@ -113,6 +113,8 @@ namespace Traqio
         [DllImport("__Internal")] private static extern int traq_isSimulator();
         [DllImport("__Internal")] private static extern string traq_receiptName();
         [DllImport("__Internal")] private static extern string traq_bundleVersion();
+        [DllImport("__Internal")] private static extern int traq_crash_install(string header);
+        [DllImport("__Internal")] private static extern string traq_crash_take_pending();
 #endif
 
 #if UNITY_ANDROID && !UNITY_EDITOR
@@ -145,8 +147,22 @@ namespace Traqio
         /// Test mode, never counted in Live, attributed, forwarded to ad networks or billed. A
         /// Play internal / closed track is NOT detected — no Android API names the track — so
         /// pass <c>sandbox</c> for a build you only give to testers.</param>
+        /// <param name="captureErrors">Default false. True sends the C# exceptions Unity reports
+        /// (an unhandled one in a MonoBehaviour, a coroutine or a thread, and any
+        /// <c>Debug.LogException</c>) as <c>$error</c> events, read in the console under
+        /// Analytics › Errors: the exception's type, the method it was thrown from and the
+        /// stack — never the exception's message. Listens to
+        /// <c>Application.logMessageReceivedThreaded</c> beside every other listener (nothing is
+        /// swallowed); the same error is sent once per launch, 20 distinct ones at most.</param>
+        /// <param name="captureCrashes">Default false. True installs native crash capture on
+        /// iOS (fatal signals and uncaught NSException) and Android (uncaught Java / Kotlin
+        /// exceptions), CHAINED in front of the handlers already installed — Unity's own crash
+        /// reporting and any other crash SDK still run. A minimal report is written to disk at
+        /// crash time and sent as <c>$error</c> (<c>kind: "native_crash"</c>) at the next launch.
+        /// Call <c>Init</c> as early as possible (the first scene's <c>Awake</c>).</param>
         public static void Init(string sdkKey, string endpoint, string userId = null, bool deepLinking = true, bool? consent = null, bool? debug = null,
-            bool testAds = false, TraqioAdRevenue adRevenue = null, string metaAppId = null, string environment = null)
+            bool testAds = false, TraqioAdRevenue adRevenue = null, string metaAppId = null, string environment = null,
+            bool captureErrors = false, bool captureCrashes = false)
         {
             if (_started) return;
             _started = true;
@@ -173,6 +189,9 @@ namespace Traqio
             _detected = TraqioEnvironmentRules.Chosen(environment, debug) ?? DetectEnvironment();
             if (consent.HasValue) SetConsent(consent.Value);
             _context = BuildContext();
+            // The last run's crash first, then this run's handlers (HQ cmxs8rtu).
+            if (captureCrashes) WireCrashCapture();
+            if (captureErrors) WireErrorCapture();
 
             var go = new GameObject("Traqio");
             UnityEngine.Object.DontDestroyOnLoad(go);
@@ -393,6 +412,81 @@ namespace Traqio
                     code = link.Code,
                     deepLink = link.DeepLink,
                 });
+
+        // ── errors and native crashes (HQ cmxs8rtu) — TraqioErrors.cs holds the rules ──
+
+        // Unity's log callback runs on any thread, and PlayerPrefs is main-thread only:
+        // captured errors wait here until the runner queues them (next frame).
+        private static readonly ConcurrentQueue<Dictionary<string, object>> PendingErrors = new ConcurrentQueue<Dictionary<string, object>>();
+        private static TraqioErrorCapture _errorCapture;
+
+        /// "ios" / "android" on a device; null in the Editor and on other platforms.
+        private static string ErrorPlatform()
+        {
+#if UNITY_IOS && !UNITY_EDITOR
+            return "ios";
+#elif UNITY_ANDROID && !UNITY_EDITOR
+            return "android";
+#else
+            return null;
+#endif
+        }
+
+        private static void WireErrorCapture()
+        {
+            if (_errorCapture != null) return;
+            // Read once, on the main thread: Application.version is not safe off it.
+            var ctx = new TraqioErrorContext(ErrorPlatform(), Application.version, AppBuild());
+            _errorCapture = new TraqioErrorCapture(() => ctx, props => PendingErrors.Enqueue(props));
+            // ADDED beside every other listener: Unity's own log and the game's handlers still run.
+            Application.logMessageReceivedThreaded += (condition, stackTrace, type) =>
+                _errorCapture.Offer(condition, stackTrace, type == LogType.Exception);
+        }
+
+        private static void QueuePendingErrors()
+        {
+            while (PendingErrors.TryDequeue(out var props))
+            {
+                try { AnalyticsEngine.Error(props); }
+                catch { /* never the game's error */ }
+            }
+        }
+
+        /// The crash an earlier run left on disk — read, removed, queued at its own instant —
+        /// then this run's native handlers. Never throws into Init.
+        private static void WireCrashCapture()
+        {
+            string pending = null;
+            try
+            {
+                var header = TraqioErrorRules.CrashHeader(ErrorPlatform() ?? "unknown", Application.version, AppBuild());
+#if UNITY_IOS && !UNITY_EDITOR
+                pending = traq_crash_take_pending();
+                if (traq_crash_install(header) < 0) Debug.LogWarning("[traqio] captureCrashes: the crash handlers could not be installed.");
+#elif UNITY_ANDROID && !UNITY_EDITOR
+                using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var reporter = new AndroidJavaClass("app.traqio.unity.TraqioCrashReporter"))
+                {
+                    pending = reporter.CallStatic<string>("takePending", activity);
+                    reporter.CallStatic<bool>("install", activity, header);
+                }
+#else
+                _ = header; // The Editor and desktop players: no native crash capture.
+#endif
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[traqio] captureCrashes unavailable: " + e.Message);
+            }
+            if (pending == null) return;
+            try
+            {
+                var crash = TraqioErrorRules.NativeCrash(TraqioErrorRules.ParseCrashReport(pending));
+                if (crash != null) AnalyticsEngine.Error(crash.Props, crash.Ts);
+            }
+            catch { /* a malformed report is dropped */ }
+        }
 
         // ── product analytics (HQ cmwux580) — TraqioAnalytics.cs holds the rules ──
 
@@ -698,7 +792,11 @@ namespace Traqio
             // Flush when the app goes to the background; record a session when it
             // comes back. Debounced inside StartSession, so a quick alt-tab posts
             // nothing.
-            private void Update() => PersistPendingAds();
+            private void Update()
+            {
+                PersistPendingAds();
+                QueuePendingErrors();
+            }
 
             private void OnApplicationPause(bool paused)
             {

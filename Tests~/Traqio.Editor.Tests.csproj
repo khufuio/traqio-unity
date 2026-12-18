@@ -22,6 +22,8 @@
     <Compile Include="../Runtime/TraqioRevenueKey.cs" />
     <!-- The three environments (HQ cmxl5bfn): the rules and the wire fields, plain C#. -->
     <Compile Include="../Runtime/TraqioEnvironment.cs" />
+    <!-- Error and crash capture (HQ cmxs8rtu): the rules, the capture and the report format, plain C#. -->
+    <Compile Include="../Runtime/TraqioErrors.cs" />
   </ItemGroup>
 
 </Project>

@@ -577,6 +577,38 @@ namespace Traqio
             return p != null && Capture(TraqioAnalyticsRules.ExposureEvent, p);
         }
 
+        /// <summary>
+        /// An error: <c>$error</c> (<c>kind: "error"</c> on the wire) with the properties the
+        /// error rules built — a <c>message</c> is required (HQ cmxs8rtr, TraqioErrors.cs in
+        /// packages/sdk-maui). <paramref name="ts"/> = the error's own instant: a crash from
+        /// an earlier run lands in the session it ended (a future or missing one = now).
+        /// </summary>
+        public bool Error(IDictionary<string, object?>? props, long? ts = null)
+        {
+            if (props == null || !(props.TryGetValue("message", out var m) && m is string s && s.Trim().Length > 0)) return false;
+            lock (_lock)
+            {
+                var now = _now();
+                var at = ts.HasValue && ts.Value > 0 && ts.Value <= now ? ts.Value : now;
+                var p = TraqioAnalyticsRules.WithSuperProps(props, Super());
+                if (p == null) return false;
+                var session = Touch(at);
+                var sb = new StringBuilder("{\"kind\":\"error\",\"ts\":");
+                sb.Append(at.ToString(CultureInfo.InvariantCulture)).Append(",\"sessionId\":");
+                TraqioJson.WriteString(sb, session.Id);
+                if (_currentScreen != null && at == now)
+                {
+                    sb.Append(",\"screen\":");
+                    TraqioJson.WriteString(sb, _currentScreen);
+                }
+                sb.Append(",\"props\":").Append(p);
+                var g = TraqioAnalyticsRules.GroupsJson(HeldGroups());
+                if (g != null) sb.Append(",\"groups\":").Append(g);
+                Push(sb.Append('}').ToString());
+                return true;
+            }
+        }
+
         /// <summary>The super-properties <see cref="Register"/> set — a copy.</summary>
         public Dictionary<string, object> SuperProperties()
         {
